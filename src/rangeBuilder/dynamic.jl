@@ -69,7 +69,7 @@ function _unique_finite_coordinates(points::AbstractMatrix)
     return isempty(rows) ? zeros(Float64, 0, 2) : reduce(vcat, ([p[1] p[2]] for p in rows))
 end
 
-function _range_shuffle_collinear(points::AbstractMatrix; rng=Random.MersenneTwister(0))
+function _range_shuffle_collinear(points::AbstractMatrix)
     # R rangeBuilder reshuffles all rows while the first three rows share an
     # exact x or y coordinate, so the Delaunay step is not collinear. R has no
     # loop bound; cap the attempts here to guarantee termination.
@@ -78,9 +78,7 @@ function _range_shuffle_collinear(points::AbstractMatrix; rng=Random.MersenneTwi
         first_three = points[1:3, :]
         if first_three[1, 1] == first_three[2, 1] == first_three[3, 1] ||
            first_three[1, 2] == first_three[2, 2] == first_three[3, 2]
-            permutation = rng isa RSeed.AbstractRUniformRNG ?
-                          RSeed.r_sample_permutation(rng, size(points, 1)) :
-                          Random.randperm(rng, size(points, 1))
+            permutation = Random.randperm(size(points, 1))
             points = points[permutation, :]
         else
             return points
@@ -145,8 +143,7 @@ function _range_geodesic_closest_point_pair(points::AbstractMatrix)
     return best_j, best_i
 end
 
-function _range_drop_duplicate_points_with_coordinates(points::AbstractMatrix;
-                                                       rng=Random.MersenneTwister(0))
+function _range_drop_duplicate_points_with_coordinates(points::AbstractMatrix)
     # Mirrors R rangeBuilder::getDynamicAlphaHull: while the SHull step
     # fails with a "duplicate data points" error, drop the closest point pair
     # and retry. Other failures (e.g. collinear input) are not retried here;
@@ -165,7 +162,7 @@ function _range_drop_duplicate_points_with_coordinates(points::AbstractMatrix;
             continue
         end
         result = try
-            delvor(current; rng=rng)
+            delvor(current)
         catch e
             e isa ArgumentError && occursin("duplicate data points", sprint(showerror, e)) ?
                 nothing : return nothing
@@ -178,9 +175,8 @@ function _range_drop_duplicate_points_with_coordinates(points::AbstractMatrix;
     return nothing
 end
 
-function _range_drop_duplicate_points(points::AbstractMatrix;
-                                      rng=Random.MersenneTwister(0))
-    prepared = _range_drop_duplicate_points_with_coordinates(points; rng=rng)
+function _range_drop_duplicate_points(points::AbstractMatrix)
+    prepared = _range_drop_duplicate_points_with_coordinates(points)
     return isnothing(prepared) ? nothing : prepared.delvor
 end
 
@@ -194,19 +190,21 @@ function _range_drop_shull_float32_duplicates(points::AbstractMatrix)
     return current
 end
 
-function _range_try_ahull(points::AbstractMatrix, alpha::Real, rng)
+function _range_try_ahull(points::AbstractMatrix, alpha::Real)
     return try
-        ahull(delvor(points; rng=rng); alpha)
+        ahull(delvor(points); alpha)
     catch
         nothing
     end
 end
 
+_range_cacheable_delvor(delvor_data::DelVor) =
+    !hasproperty(delvor_data.triangulation, :orientation_xy)
+
 function _range_try_ahull_with_duplicate_status(points::AbstractMatrix,
-                                                alpha::Real,
-                                                rng)
+                                                alpha::Real)
     try
-        delvor_data = delvor(points; rng=rng)
+        delvor_data = delvor(points)
         return (
             hull=try
                 ahull(delvor_data; alpha)
@@ -215,7 +213,7 @@ function _range_try_ahull_with_duplicate_status(points::AbstractMatrix,
             end,
             duplicate=false,
             delvor=delvor_data,
-            cacheable=!hasproperty(delvor_data.triangulation, :orientation_xy),
+            cacheable=_range_cacheable_delvor(delvor_data),
         )
     catch error
         duplicate = error isa ArgumentError &&
@@ -743,12 +741,9 @@ advances until a topologically valid hull is produced. That hull is measured
 for coverage before buffering; later candidates are buffered only when they
 are valid, so coverage stays stale for invalid candidates exactly as in R.
 
-Every alpha candidate rebuilds SHull, matching the original
-`rangeBuilder::getDynamicAlphaHull()` call sequence. `rng` is
-forwarded to SHull's retry-only `jitter()` path. Passing
-`RSeed.r_rng(r_random_seed)` reproduces the matching R uniform stream; this
-accepts both R's default Mersenne-Twister state and the L'Ecuyer-CMRG state
-used by `future`/`furrr` workers.
+A successful unperturbed triangulation is reused across alpha candidates.
+Degenerate inputs may require random point shuffling or perturbation using
+Julia's default random generator; their results may vary between calls.
 
 `native` optionally supplies a caller-owned, task-local PROJ/GEOS context.
 `world_s2` optionally supplies the corresponding task-local S2 land object
@@ -760,7 +755,7 @@ function getDynamicAlphaHull(x; fraction::Real=0.95, partCount::Integer=3,
                              coordHeaders=(1, 2), clipToCoast=:terrestrial,
                              alphaIncrement::Real=1, verbose::Bool=false,
                              alphaCap::Real=400, coastScale::Integer=50,
-                             rng=Random.MersenneTwister(0), native=nothing,
+                             native=nothing,
                              world_s2=nothing)
     0 < fraction <= 1 || throw(ArgumentError("fraction must be in (0, 1]"))
     partCount >= 1 || throw(ArgumentError("partCount must be positive"))
@@ -777,13 +772,13 @@ function getDynamicAlphaHull(x; fraction::Real=0.95, partCount::Integer=3,
 
     # R reshuffles the rows while the first three share an exact x or y, then
     # drops duplicate points until SHull succeeds.
-    points = _range_shuffle_collinear(points; rng)
+    points = _range_shuffle_collinear(points)
     initial_attempt = nothing
     # R attempts alpha, removes one closest point only after an `interp`
     # duplicate-points failure, and then calls alpha once more after that
-    # recovery loop. Failed jitter retries can therefore consume RNG.
+    # recovery loop, then makes a fresh initial attempt.
     while size(points, 1) >= 3
-        initial_attempt = _range_try_ahull_with_duplicate_status(points, alpha, rng)
+        initial_attempt = _range_try_ahull_with_duplicate_status(points, alpha)
         initial_attempt.duplicate || break
         drop_index, _ = _range_geodesic_closest_point_pair(points)
         points = points[[index for index in axes(points, 1) if index != drop_index], :]
@@ -791,12 +786,12 @@ function getDynamicAlphaHull(x; fraction::Real=0.95, partCount::Integer=3,
     size(points, 1) >= 3 || throw(ArgumentError("at least three points remain after SHull duplicate removal"))
     # A successful, non-jittered SHull triangulation is independent of alpha.
     # Reuse it within this one dynamic search; jittered and failed topology
-    # attempts retain the original per-candidate construction and RNG order.
+    # attempts retain per-candidate construction.
     cached_delvor = initial_attempt.cacheable ? initial_attempt.delvor : nothing
     candidate_hull(alpha) = isnothing(cached_delvor) ?
-        _range_try_ahull(points, alpha, rng) : _range_try_ahull(cached_delvor, alpha)
+        _range_try_ahull(points, alpha) : _range_try_ahull(cached_delvor, alpha)
     initial_alpha_hull = isnothing(cached_delvor) ?
-        _range_try_ahull(points, alpha, rng) : initial_attempt.hull
+        _range_try_ahull(points, alpha) : initial_attempt.hull
     while alpha <= cap && isnothing(initial_alpha_hull)
         alpha += alphaIncrement
         initial_alpha_hull = candidate_hull(alpha)

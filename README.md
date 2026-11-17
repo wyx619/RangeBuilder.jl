@@ -44,6 +44,8 @@ Coordinates are supplied as an `n x 2` matrix in `(longitude, latitude)` order. 
 RangeBuilder uses SHull triangulation for alpha-hull construction. Dynamic
 alpha search reuses a successful non-jittered triangulation across candidates,
 with recovery paths for duplicate points and degenerate geometry.
+Recovery may use random shuffling or coordinate perturbation, so results for
+degenerate inputs can vary between calls.
 
 The range workflow is optimized around the remaining spatial hotspots:
 

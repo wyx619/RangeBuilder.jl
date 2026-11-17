@@ -1,5 +1,5 @@
 # Delaunay/Voronoi and alpha-hull computational kernel.
-include("shull_prototype.jl")
+include("shull.jl")
 include("delvor.jl")
 include("ashape.jl")
 include("complement.jl")

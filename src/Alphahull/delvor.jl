@@ -51,12 +51,11 @@ end
 This is a pure-Julia port of the SHull path used by R `interp::tri.mesh()`.
 It does not require R or RCall at runtime.
 """
-function delvor(x, y=nothing; rng=Random.MersenneTwister(0),
-                randomise::Bool=false)
+function delvor(x, y=nothing; randomise::Bool=false)
     xy = _points(x, y)
     randomise && throw(ArgumentError("the deterministic SHull backend does not support randomise=true"))
     isnothing(_shull_float32_duplicate_pair(xy)) ||
         throw(ArgumentError("duplicate data points"))
-    shull = _shull_final_triads(xy; rng=rng)
+    shull = _shull_final_triads(xy)
     return DelVor(xy, _shull_mesh(xy, shull), shull)
 end

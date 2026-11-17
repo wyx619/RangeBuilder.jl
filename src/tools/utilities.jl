@@ -42,14 +42,14 @@ function _inside_polygon(x, y, poly)
     return inside
 end
 
-function rkoch(n::Integer; side=3.0, niter=5, rng=Random.default_rng())
+function rkoch(n::Integer; side=3.0, niter=5)
     n >= 0 || throw(ArgumentError("n must be nonnegative"))
     poly = koch(side=side, niter=niter)
     xmin, xmax = extrema(poly[:,1]); ymin, ymax = extrema(poly[:,2])
     out = Matrix{Float64}(undef, n, 2)
     count = 0
     while count < n
-        x, y = rand(rng) * (xmax-xmin) + xmin, rand(rng) * (ymax-ymin) + ymin
+        x, y = rand() * (xmax-xmin) + xmin, rand() * (ymax-ymin) + ymin
         _inside_polygon(x, y, poly) || continue
         count += 1; out[count,:] .= (x, y)
     end

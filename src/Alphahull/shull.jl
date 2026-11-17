@@ -111,19 +111,12 @@ function _shull_r_jitter_amount(values::AbstractVector{<:Real}; factor::Real=0.0
     return Float64(factor) * abs(spacing) / 5
 end
 
-@inline _shull_uniform(rng::Random.AbstractRNG) = rand(rng)
-@inline _shull_uniform(rng::RSeed.AbstractRUniformRNG) = RSeed.r_unif(rng)
-
-function _shull_jittered_points(xy::AbstractMatrix;
-                                rng=Random.MersenneTwister(0))
-    # `interp::tri.mesh()` retries SHull failures with `jitter(x, 0.001)`.
-    # As in R, x is perturbed first and y second. The deterministic local RNG
-    # keeps the Julia backend reproducible while preserving that amplitude.
+function _shull_jittered_points(xy::AbstractMatrix)
     jittered = Matrix{Float64}(xy)
     for column in axes(jittered, 2)
         amount = _shull_r_jitter_amount(view(jittered, :, column))
         @inbounds for row in axes(jittered, 1)
-            jittered[row, column] += amount * (2 * _shull_uniform(rng) - 1)
+            jittered[row, column] += amount * (2 * rand() - 1)
         end
     end
     return jittered
@@ -136,13 +129,10 @@ end
            occursin("flip queue grew unexpectedly", message)
 end
 
-"""Build the pre-flip SHull triads used by `interp::tri.mesh()`.
+"""Build SHull triads before Cline-Renka edge flips.
 
-This is the second, internal porting stage. It reproduces SHull's Float32
-ordering, seed selection, visible-hull insertion, and triad creation exactly
-enough to expose the deterministic state before Cline-Renka flips. It is not
-used by `delvor`; the following flip stage must first prove ordered agreement
-with R's `tri.mesh()`.
+Uses Float32 coordinates for point ordering, seed selection, visible-hull
+insertion, and triad creation.
 """
 function _shull_incremental_triads(xy::AbstractMatrix)
     size(xy, 2) == 2 || throw(ArgumentError("xy must have two columns"))
@@ -548,9 +538,7 @@ end
 
 """Complete SHull's three source-order Cline-Renka flip phases in place.
 
-This directly follows `T_flip_pro`, `T_flip_pro_idx`, and `T_flip_edge` from
-`interp`'s SHull source. It remains an internal prototype until its ordered
-triads and downstream alpha-hull arcs agree with the R reference.
+The phases update the triangulation and its neighbour links in place.
 """
 function _shull_flip_triads!(state)
     points_by_id = Vector{_SHullPoint}(undef, length(state.points))
@@ -582,12 +570,8 @@ function _shull_flip_triads!(state)
     return state
 end
 
-"""Return final SHull triads after deterministic Float32 flip resolution.
-
-This experimental function is intentionally separate from `delvor` while the
-R-compatible triad and arc ordering is validated.
-"""
-function _shull_final_triads(xy::AbstractMatrix; rng=Random.MersenneTwister(0))
+"""Build final SHull triads, retrying with perturbed coordinates if needed."""
+function _shull_final_triads(xy::AbstractMatrix)
     try
         state = _shull_incremental_triads(xy)
         return _shull_flip_triads!(state)
@@ -596,7 +580,7 @@ function _shull_final_triads(xy::AbstractMatrix; rng=Random.MersenneTwister(0))
         # R retries the topology only, then restores its original x/y vectors
         # before exposing tri.mesh. Its C++ trlist is nevertheless oriented
         # against these Float64 jitter coordinates, so retain them separately.
-        jittered_xy = _shull_jittered_points(xy; rng=rng)
+        jittered_xy = _shull_jittered_points(xy)
         # The C++ implementation applies its Float32 duplicate guard again
         # to jittered coordinates before entering the SHull state machine.
         isnothing(_shull_float32_duplicate_pair(jittered_xy)) ||

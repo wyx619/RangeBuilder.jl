@@ -42,7 +42,7 @@
     @test rotation([1.0, 0.0], pi / 2) ≈ [0.0, -1.0]
     @test anglesArc([1.0, 0.0], pi / 4) ≈ [-pi / 4, pi / 4]
     @test size(koch(side=1, niter=3), 1) == 48
-    @test size(rkoch(10; side=1, niter=2, rng=MersenneTwister(1)), 1) == 10
+    @test size(rkoch(10; side=1, niter=2), 1) == 10
 
     wpts = [0.0 0.0; 2.0 0.0; 2.0 1.0; 0.0 2.0; 0.6 0.7]
     w = dw(wpts; eps=0.7)

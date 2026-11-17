@@ -112,7 +112,7 @@ function arc(c, r::Real, v, theta::Real; n::Integer=100)
     return hcat(c[1] .+ r .* cos.(t), c[2] .+ r .* sin.(t))
 end
 
-function _track_points(x, y, nps, sc, rng)
+function _track_points(x, y, nps, sc)
     sample = _points(x, y)
     n = size(sample, 1)
     nps >= 0 || throw(ArgumentError("nps must be nonnegative"))
@@ -123,24 +123,24 @@ function _track_points(x, y, nps, sc, rng)
     cumulative_lengths = cumsum(lengths)
     if nps > 0
         for k in 1:nps
-            z = rand(rng) * total
+            z = rand() * total
             seg = findfirst(cumulative_lengths .>= z)
             seg = isnothing(seg) ? n-1 : seg
-            u = rand(rng)
+            u = rand()
             extra[k, :] .= (sample[seg, :] .* (1-u) .+ sample[seg+1, :] .* u)
         end
     end
     allpts = vcat(sample, extra)
     jitter = max(eps(Float64), 1e-10 * max(1.0, maximum(abs, allpts)))
-    return (allpts .+ jitter .* randn(rng, size(allpts))) .* sc
+    return (allpts .+ jitter .* randn(size(allpts))) .* sc
 end
 
 """Generate sampled disk-window arc paths for a track; returns a vector of matrices.
 
 Unlike R's plotting helper, this returns the sampled coordinates directly.
 """
-function dw_track(x, y=nothing; eps, nps::Integer=20000, sc::Real=100, rng=Random.default_rng())
-    p = _track_points(x, y, nps, sc, rng)
+function dw_track(x, y=nothing; eps, nps::Integer=20000, sc::Real=100)
+    p = _track_points(x, y, nps, sc)
     w = dw(p; eps=eps*sc)
     return [arc(w[i,1:2], w[i,3], w[i,4:5], w[i,6]; n=100) ./ sc for i in axes(w,1)]
 end
@@ -149,8 +149,8 @@ end
 
 Unlike R's plotting helper, this returns the sampled coordinates directly.
 """
-function ahull_track(x, y=nothing; alpha, nps::Integer=10000, sc::Real=100, rng=Random.default_rng())
-    p = _track_points(x, y, nps, sc, rng)
+function ahull_track(x, y=nothing; alpha, nps::Integer=10000, sc::Real=100)
+    p = _track_points(x, y, nps, sc)
     h = ahull(p; alpha=alpha*sc)
     rows = findall(h.arcs[:,3] .> 0)
     return [arc(h.arcs[i,1:2], h.arcs[i,3], h.arcs[i,4:5], h.arcs[i,6]; n=100) ./ sc for i in rows]
