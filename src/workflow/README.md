@@ -1,9 +1,10 @@
 # Bundled range workflow
 
 `RangeBuilder.Workflow` is the package-native multi-species range workflow.
-Its primary input is a Tables.jl-compatible occurrence table. It also retains
-a lower-level `NamedTuple`/dictionary matrix interface for compatibility. It
-does not read files and does not depend on `ArchGDAL`, `CSV`, or `DataFrames`.
+Its primary input is a `DataFrame`. Named tuples and dictionaries are also
+accepted for compatibility and converted internally. It does not read files;
+use `CSV.read(path, DataFrame)` at the application layer. The package directly
+depends on `CSV.jl` and `DataFrames.jl`, not `Tables.jl` or `JLD2.jl`.
 
 ```julia
 input = standardize_occurrences(

@@ -202,6 +202,10 @@ end
 @testset "Bundled one-degree map resource" begin
     payload = RangeBuilder._read_one_degree_map_resource()
     @test isfile(RangeBuilder._one_degree_map_path)
+    @test endswith(RangeBuilder._one_degree_map_path, "OneDegreeMap.jls")
+    @test !isfile(joinpath(dirname(RangeBuilder._one_degree_map_path), "OneDegreeMap.jld2"))
+    @test endswith(RangeBuilder._range_land_path, "ne_50m_land.jls")
+    @test !isfile(joinpath(dirname(RangeBuilder._range_land_path), "ne_50m_land.jld2"))
     @test startswith(payload["crs"], "+proj=cea")
     @test length(payload["ids"]) == length(payload["wkb"])
     @test length(payload["ids"]) > 10_000

@@ -1,5 +1,7 @@
 @testset "Bundled optimized workflow" begin
-    table = (
+    DataFrame = RangeBuilder.DataFrames.DataFrame
+    CSV = RangeBuilder.CSV
+    table = DataFrame(
         Accepted_species=[:oak, :oak, :pine],
         Accepted_family=[:family_a, :family_a, :family_b],
         mylongitude=[116.0, 116.5, 0.0],
@@ -39,6 +41,21 @@
         (species=["oak"], longitude=[1.0], latitude=[1.0]);
         coordinate_digits=-1,
     )
+
+    mktempdir() do directory
+        csv_path = joinpath(directory, "occurrences.csv")
+        CSV.write(csv_path, table)
+        from_csv = standardize_occurrences(
+            CSV.read(csv_path, DataFrame);
+            species=:Accepted_species,
+            longitude=:mylongitude,
+            latitude=:mylatitude,
+        )
+        @test from_csv.species == input.species
+        @test from_csv.longitude == input.longitude
+        @test from_csv.latitude == input.latitude
+        @test from_csv.source_rows == input.source_rows
+    end
 
     grid = read_one_degree_map()
     @test length(grid.ids) == length(grid.geometries)

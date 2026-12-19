@@ -1,17 +1,18 @@
 module RangeBuilder
 
 import Meshes
+import CSV
+import DataFrames
 import GeoInterface
 import GeometryOps
 import LibGEOS
 import Proj
-import JLD2
 import Rasters
 import S2Geography
-import Tables
+using Serialization
 using Random
 
-export DelVor, AShape, AHull, CircleIntersection, delvor, ashape, complement, ahull, ah2polygon, filterByProximity, filterByLand, getDynamicAlphaHull, getDynamicAlphaHullWKT, buildRanges, getExtentOfList, rasterStackFromPolyList, speciesRichness, lengthahull, inahull, inter, areaahulleval, areaahull, rotation, anglesArc, koch, rkoch, dw, arc, dw_track, ahull_track
+export DelVor, AShape, AHull, CircleIntersection, delvor, ashape, complement, ahull, ah2polygon, filterByProximity, filterByLand, closestCountry, coordError, flipSign, getDynamicAlphaHull, getDynamicAlphaHullWKT, buildRanges, getExtentOfList, rasterStackFromPolyList, speciesRichness, lengthahull, inahull, inter, areaahulleval, areaahull, rotation, anglesArc, koch, rkoch, dw, arc, dw_track, ahull_track
 
 include("tools/geoBase.jl")
 include("Alphahull/Alphahull.jl")

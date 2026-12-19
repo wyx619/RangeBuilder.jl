@@ -15,7 +15,7 @@ const GO = _RB.GeometryOps
 const LG = _RB.LibGEOS
 const Proj = _RB.Proj
 const S2 = _RB.S2Geography
-const Tables = _RB.Tables
+const DataFrame = _RB.DataFrames.DataFrame
 
 const EQUAL_AREA_CRS = "+proj=cea +lon_0=0 +lat_ts=30 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs"
 const REGIONAL_LAND_MARGIN_M = 250_000.0

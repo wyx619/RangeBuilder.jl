@@ -1,12 +1,15 @@
 # RangeBuilder.jl
 
-RangeBuilder.jl 是用于 alpha-hull 几何计算、物种分布范围构建和空间丰富度分析的高性能 Julia 包。其 alpha-hull 核心使用纯 Julia 实现的 SHull 三角剖分。
+RangeBuilder.jl 是用于 alpha-hull 几何计算、物种分布范围构建和空间丰富度分析的高性能 Julia 包。其 alpha-hull 核心使用基于 Julia的 SHull 三角剖分。
 
 ## 安装
 
 ```julia
 using Pkg
-Pkg.add(url="https://github.com/wyx619/RangeBuilder.jl")
+Pkg.add(PackageSpec(
+    url="https://github.com/wyx619/RangeBuilder.jl",
+    rev="NativeJulia",
+))
 ```
 
 ## 快速开始
@@ -50,10 +53,8 @@ alpha-hull 构建使用 SHull 三角剖分。动态 alpha 搜索会在同一次�
 - CEA prepared-land `covers` 会让完全在陆地内的范围跳过 S2 overlay；
 - 海岸范围先查询线程本地陆地组件 `STRtree`，再进行局部 S2 overlay；不满足安全条件时自动回退全球 S2；
 - worker 复用 PROJ、GEOS、S2 与网格空间索引资源；
-- 已删除未使用的全球网格质心构建。
 
-在 Rosales 基准输入（1,063,070 条记录、9,263 个物种）上，内置的
-Tables.jl 工作流使用 8 个 Julia worker 成功完成 **9,263/9,263** 个物种：
+在 Rosales 测试集（1,063,070 条记录、9,263 个物种）中，内置工作流使用 8 个 Julia 线程成功完成 **9,263/9,263** 个物种：
 `build_ranges=101.818 秒`，总耗时 `124.404 秒`。
 
 ## 动态范围 API
@@ -75,18 +76,16 @@ range = getDynamicAlphaHull(
 
 ## S2 海岸语义
 
-接受的范围先在 Equal Earth 中缓冲，再转换到 WGS84 执行最终地理海岸 overlay。`S2Geography.jl` 使用 Google S2 球面几何执行陆地或海洋裁剪，可处理大圆弧边界、反经线和多组件结果。
-
-S2 只用于最终海岸裁剪。高频的 alpha 有效性与出现点覆盖率检查使用更轻量的 GeometryOps 球面谓词；MCH 回退使用专用的球面凸包实现。
+接受的分布范围先在 Equal Earth 中缓冲，再转换到 WGS84 执行最终地理海岸 overlay。`S2Geography.jl` 使用 Google S2 球面几何执行陆地或海洋裁剪，可处理大圆弧边界、反经线和多组件结果。S2 只用于最终海岸裁剪。高频的 alpha 有效性与出现点覆盖率检查使用更轻量的 GeometryOps 球面谓词；MCH 回退使用专用的球面凸包实现。
 
 ## 内置空间数据
 
-包内置 Natural Earth 1:50m 陆地数据，用于离线海岸裁剪和陆地点过滤。可选的范围构建工作流所需的一度网格也以内部 JLD2 资源随包提供。资源路径由包自动解析，调用者不需要查找或传入文件路径。
+包内置 Natural Earth 1:50m 陆地数据，用于离线海岸裁剪和陆地点过滤。可选的范围构建工作流所需的一度网格也以 Julia Serialization（`.jls`）内部资源随包提供。
 
 ## 多物种与物种丰富度
 
-包内还提供不依赖文件格式的内置多物种范围工作流，输入可以是任何
-兼容 Tables.jl 的观测表：
+包内还提供内置多物种范围工作流，
+接受 `DataFrame` 观测表（可用 `CSV.read(path, DataFrame)` 读取）：
 
 ```julia
 context = prepare_workflow_context()
@@ -124,6 +123,23 @@ richness = speciesRichness(stack)
 ```
 
 `rasterStackFromPolyList` 返回 `Rasters.RasterStack`；`speciesRichness` 将其转换为逐网格物种数。包本身不包含绘图后端。
+
+## 坐标质量与国家查询
+
+包提供三个与 R 兼容的出现记录检查工具：
+
+```julia
+closestCountry([116.2, 39.2])          # "CHINA"
+coordError(["116.20", "39.20"])       # 不确定性，单位米
+flipSign([-4.28, -39.98], "Spain")     # 尝试纠正符号
+```
+
+`closestCountry` 在包内置的 108,540 个代表点中查找最近点，保留 R 的近似行为，
+而不是精确的国家边界包含判断。边界附近可能返回多个国家；公海上的点也会返回
+最近代表点对应的国家。`coordError` 根据坐标小数位数推断不确定性，因此需要保留
+精度信息时应使用字符输入。`flipSign` 尝试符号变化和经纬度交换，并复用现有
+Natural Earth 陆地数据筛选候选坐标。`standardizeCountry`、栅格图例和颜色辅助函数
+明确不在移植范围内。
 
 ## 外部绘图
 

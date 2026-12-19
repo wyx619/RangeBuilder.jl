@@ -17,9 +17,8 @@ function _as_float(value)
 end
 
 function _table_columns(table)
-    columns = Tables.columns(table)
-    names = Symbol.(Tables.columnnames(columns))
-    return columns, names
+    frame = table isa DataFrame ? table : DataFrame(table)
+    return frame, Tuple(Symbol.(names(frame)))
 end
 
 function _table_column(table, selector, nrows; required=true, label="column")
@@ -30,10 +29,10 @@ function _table_column(table, selector, nrows; required=true, label="column")
     if selector isa AbstractVector
         values = collect(selector)
     else
-        columns, names = _table_columns(table)
+        frame, names = _table_columns(table)
         name = selector isa Symbol ? selector : Symbol(selector)
         name in names || throw(ArgumentError("$label $name is not present in the table"))
-        values = collect(Tables.getcolumn(columns, name))
+        values = collect(frame[!, name])
     end
     length(values) == nrows ||
         throw(ArgumentError("$label has $(length(values)) rows; expected $nrows"))
@@ -72,12 +71,14 @@ end
                             latitude=:latitude, coordinate_digits=2,
                             metadata=NamedTuple(), kwargs...)
 
-Convert any Tables.jl-compatible table into the workflow's standard occurrence
-input. Column selectors may be symbols or strings; `nothing` creates an all-
-missing optional column. Coordinates are rounded to `coordinate_digits` decimal
-places before de-duplication (default `2`); the retained coordinates are the
-rounded values. Additional keyword arguments are metadata mappings, so
-`family=:Accepted_family, order=nothing` is supported directly.
+Convert a `DataFrame` into the workflow's standard occurrence input. Named
+tuples and dictionaries are also accepted for compatibility and converted to a
+`DataFrame` internally. Column selectors may be symbols or strings; `nothing`
+creates an all-missing optional column. Coordinates are rounded to
+`coordinate_digits` decimal places before de-duplication (default `2`); the
+retained coordinates are the rounded values. Additional keyword arguments are
+metadata mappings, so `family=:Accepted_family, order=nothing` is supported
+directly.
 """
 function standardize_occurrences(table; species=:species, longitude=:longitude,
                                  latitude=:latitude, coordinate_digits::Integer=2,
@@ -87,7 +88,7 @@ function standardize_occurrences(table; species=:species, longitude=:longitude,
     columns, names = _table_columns(table)
     species_name = species isa Symbol ? species : Symbol(species)
     species_name in names || throw(ArgumentError("species column $species_name is not present"))
-    raw_species = collect(Tables.getcolumn(columns, species_name))
+    raw_species = collect(columns[!, species_name])
     nrows = length(raw_species)
     raw_longitude = _table_column(table, longitude, nrows; label="longitude column")
     raw_latitude = _table_column(table, latitude, nrows; label="latitude column")

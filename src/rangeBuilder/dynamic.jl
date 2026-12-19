@@ -1,6 +1,6 @@
 const _range_world_cache = Dict{Int,Any}()
-const _range_land_path = normpath(joinpath(@__DIR__, "..", "tools", "ne_50m_land.jld2"))
-const _one_degree_map_path = normpath(joinpath(@__DIR__, "..", "tools", "OneDegreeMap.jld2"))
+const _range_land_path = normpath(joinpath(@__DIR__, "..", "tools", "ne_50m_land.jls"))
+const _one_degree_map_path = normpath(joinpath(@__DIR__, "..", "tools", "OneDegreeMap.jls"))
 
 """Load the bundled one-degree grid payload used by the range workflow.
 
@@ -11,7 +11,7 @@ is safe to reuse from independent workers.
 function _read_one_degree_map_resource()
     isfile(_one_degree_map_path) ||
         throw(ArgumentError("bundled one-degree map is missing: $_one_degree_map_path"))
-    payload = JLD2.load(_one_degree_map_path)
+    payload = deserialize(_one_degree_map_path)
     haskey(payload, "ids") && haskey(payload, "wkb") && haskey(payload, "crs") ||
         throw(ArgumentError("bundled one-degree map has an invalid payload"))
     ids = Int.(payload["ids"])
@@ -522,7 +522,8 @@ function _naturalearth_land(scale::Integer)
     scale == 50 || throw(ArgumentError("only coastScale=50 is bundled"))
     haskey(_range_world_cache, scale) && return _range_world_cache[scale]
     isfile(_range_land_path) || error("bundled Natural Earth land data is missing: $_range_land_path")
-    land_wkb = JLD2.load(_range_land_path, "land_wkb")
+    payload = deserialize(_range_land_path)
+    land_wkb = payload["land_wkb"]
     world = LibGEOS.readgeom(Vector{Cuchar}(land_wkb))
     _range_world_cache[scale] = world
     return world

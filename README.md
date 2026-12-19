@@ -6,7 +6,10 @@ RangeBuilder.jl is a high-performance Julia package for alpha-hull geometry, spe
 
 ```julia
 using Pkg
-Pkg.add(url="https://github.com/wyx619/RangeBuilder.jl")
+Pkg.add(PackageSpec(
+    url="https://github.com/wyx619/RangeBuilder.jl",
+    rev="NativeJulia",
+))
 ```
 
 ## Quick start
@@ -42,8 +45,8 @@ Coordinates are supplied as an `n x 2` matrix in `(longitude, latitude)` order. 
 ## Performance
 
 RangeBuilder uses SHull triangulation for alpha-hull construction. Dynamic
-alpha search reuses a successful non-jittered triangulation across candidates,
-with recovery paths for duplicate points and degenerate geometry.
+alpha search reuses a successful, non-jittered triangulation within the same
+search, with recovery paths for duplicate points and degenerate geometry.
 Recovery may use random shuffling or coordinate perturbation, so results for
 degenerate inputs can vary between calls.
 
@@ -51,12 +54,11 @@ The range workflow is optimized around the remaining spatial hotspots:
 
 - a CEA prepared-land `covers` check skips S2 overlay for fully terrestrial ranges;
 - coastal ranges query a thread-local land-component `STRtree` before local S2 overlay, with automatic fallback to global S2 where required for safety;
-- workers reuse PROJ, GEOS, S2, and grid spatial-index resources;
-- unused global grid-centre construction has been removed.
+- workers reuse PROJ, GEOS, S2, and grid spatial-index resources.
 
 On the Rosales reference input (1,063,070 records; 9,263 species), the bundled
-Tables.jl workflow completed **9,263/9,263** species successfully with 8 Julia
-workers: `build_ranges=101.818 s`, total elapsed time `124.404 s`.
+workflow completed **9,263/9,263** species successfully with 8 Julia
+threads: `build_ranges=101.818 s`, total elapsed time `124.404 s`.
 
 ## Dynamic range API
 
@@ -83,12 +85,12 @@ The S2 overlay is deliberately limited to final coast clipping. The high-frequen
 
 ## Bundled spatial data
 
-The package bundles Natural Earth 1:50m land data for offline coast clipping and land filtering. The one-degree grid used by the optional range-building workflow is also bundled as an internal JLD2 resource. Its path is resolved by the package; callers do not need to locate or pass the file.
+The package bundles Natural Earth 1:50m land data for offline coast clipping and land filtering. The one-degree grid used by the optional range-building workflow is also bundled as an internal Julia Serialization (`.jls`) resource.
 
 ## Multiple species and richness
 
-The package also includes a bundled, file-free multi-species range workflow.
-It accepts any Tables.jl-compatible occurrence table:
+The package also includes a bundled multi-species range workflow.
+It accepts a `DataFrame` occurrence table (read one with `CSV.read(path, DataFrame)`):
 
 ```julia
 context = prepare_workflow_context()
@@ -128,6 +130,27 @@ richness = speciesRichness(stack)
 ```
 
 `rasterStackFromPolyList` returns a `Rasters.RasterStack`; `speciesRichness` reduces it to per-cell species counts. The package does not include a plotting backend.
+
+## Coordinate quality and country lookup
+
+Three R-compatible helpers are available for checking occurrence records:
+
+```julia
+closestCountry([116.2, 39.2])          # "CHINA"
+coordError(["116.20", "39.20"])       # uncertainty in metres
+flipSign([-4.28, -39.98], "Spain")     # try corrected signs
+```
+
+`closestCountry` uses the nearest of 108,540 bundled representative points,
+matching R's approximate behavior rather than exact country-boundary
+containment. Border points can return multiple country names; ocean points
+return the nearest representative country regardless of distance.
+`coordError` infers uncertainty from coordinate decimal places, so character
+input should be used when trailing zeroes carry precision information.
+`flipSign` tries sign changes and longitude/latitude swaps, checking the supplied
+country and reusing the bundled Natural Earth land geometry for candidate
+filtering. These functions are independent of `standardizeCountry`, raster
+legends, and color helpers, which are intentionally not included.
 
 ## External plotting
 
