@@ -1,6 +1,6 @@
 # RangeBuilder.jl
 
-RangeBuilder.jl is a high-performance Julia package for alpha-hull geometry, species range construction, and spatial richness analysis. Its alpha-hull kernel uses a pure-Julia SHull triangulation.
+RangeBuilder.jl is a high-performance Julia package for alpha-hull geometry, species range construction, and spatial richness analysis. Its alpha-hull kernel uses Qhull through MiniQhull.jl.
 
 ## Install
 
@@ -44,11 +44,11 @@ Coordinates are supplied as an `n x 2` matrix in `(longitude, latitude)` order. 
 
 ## Performance
 
-RangeBuilder uses SHull triangulation for alpha-hull construction. Dynamic
-alpha search reuses a successful, non-jittered triangulation within the same
-search, with recovery paths for duplicate points and degenerate geometry.
-Recovery may use random shuffling or coordinate perturbation, so results for
-degenerate inputs can vary between calls.
+RangeBuilder uses Qhull triangulation for alpha-hull construction. Dynamic
+alpha search reuses a successful triangulation within the same search, with
+recovery paths for duplicate points and degenerate geometry. Recovery may
+randomly shuffle rows, but never perturbs coordinates; results for degenerate
+inputs can therefore vary between calls.
 
 The range workflow is optimized around the remaining spatial hotspots:
 
@@ -56,9 +56,10 @@ The range workflow is optimized around the remaining spatial hotspots:
 - coastal ranges query a thread-local land-component `STRtree` before local S2 overlay, with automatic fallback to global S2 where required for safety;
 - workers reuse PROJ, GEOS, S2, and grid spatial-index resources.
 
-On the Rosales reference input (1,063,070 records; 9,263 species), the bundled
-workflow completed **9,263/9,263** species successfully with 8 Julia
-threads: `build_ranges=101.818 s`, total elapsed time `124.404 s`.
+On the Rosales reference input (1,668,820 rows; 965,573 standardized records;
+9,263 species), the bundled workflow completed **9,263/9,263** species
+successfully with 8 Julia threads: `build_ranges=86.162 s`, total elapsed time
+`94.015 s`.
 
 ## Dynamic range API
 

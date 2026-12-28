@@ -90,14 +90,14 @@
           Symbol("alpha_hull_10.0km_buffer_clipped_to_land")
     @test degenerate.results[1].status != :degenerate_geometry
 
-    float32_duplicate = build_species_ranges(
+    near_duplicate = build_species_ranges(
         Dict(:near_duplicate => [10.0 20.0; 10.0 + 1e-8 20.0 + 1e-8; 11.0 20.5]),
         context;
         workers=1,
     )
-    @test float32_duplicate.results[1].success
-    @test float32_duplicate.results[1].method == Symbol(
-        "direct_point_grid_plus_10.0km_buffer_area_shull_precision_fallback")
+    @test near_duplicate.results[1].success
+    @test near_duplicate.results[1].method ==
+          Symbol("alpha_hull_10.0km_buffer_clipped_to_land")
 
     bundled_context = prepare_workflow_context(candidate_cache_limit=0)
     @test bundled_context.candidate_cache_limit == 0

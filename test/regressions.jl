@@ -32,40 +32,29 @@
     @test size(dropped_dv.x, 1) == 3
     @test RangeBuilder._range_drop_duplicate_points([0.0 0.0; 1e-10 1e-10; 2e-10 2e-10]) === nothing
     @test RangeBuilder._range_drop_duplicate_points([0.0 0.0; 1e-13 0.0; 1.0 1.0; 0.0 2.0]) !== nothing
-    float32_collision = [116.0 39.0; 116.0000001 39.0; 117.0 39.0;
-                         116.0 40.0; 117.0 40.0]
-    @test RangeBuilder._shull_float32_duplicate_pair(float32_collision) == (1, 2)
+    near_duplicate = [116.0 39.0; 116.0000001 39.0; 117.0 39.0;
+                      116.0 40.0; 117.0 40.0]
+    @test delvor(near_duplicate).x == near_duplicate
     signed_zero_collision = [-0.0 0.0; 0.0 -0.0; 1.0 1.0]
-    @test RangeBuilder._shull_float32_duplicate_pair(signed_zero_collision) == (1, 2)
     @test_throws ArgumentError delvor(signed_zero_collision)
-    shull_duplicate_status = RangeBuilder._range_try_ahull_with_duplicate_status(
-        float32_collision,
+    duplicate_status = RangeBuilder._range_try_ahull_with_duplicate_status(
+        near_duplicate,
         1.0,
     )
-    @test isnothing(shull_duplicate_status.hull)
-    @test shull_duplicate_status.duplicate
-    shull_dropped = RangeBuilder._range_drop_duplicate_points(float32_collision)
-    @test shull_dropped !== nothing
-    @test size(shull_dropped.x, 1) == 4
-    shull_prepared = RangeBuilder._range_drop_duplicate_points_with_coordinates(
-        float32_collision)
-    @test shull_prepared !== nothing
-    @test size(shull_prepared.points, 1) == 4
-    @test shull_prepared.points == shull_prepared.delvor.x
+    @test duplicate_status.hull !== nothing
+    @test !duplicate_status.duplicate
+    qhull_dropped = RangeBuilder._range_drop_duplicate_points(near_duplicate)
+    @test qhull_dropped !== nothing
+    @test size(qhull_dropped.x, 1) == 5
+    qhull_prepared = RangeBuilder._range_drop_duplicate_points_with_coordinates(
+        near_duplicate)
+    @test qhull_prepared !== nothing
+    @test qhull_prepared.points == qhull_prepared.delvor.x
 
     valid_points = [0.0 0.0; 1.0 0.0; 1.0 1.0; 0.0 1.0; 0.4 0.5]
     ordinary = RangeBuilder._range_try_ahull_with_duplicate_status(valid_points, 0.7)
     @test ordinary.delvor !== nothing
     @test ordinary.cacheable
-    perturbed = DelVor(ordinary.delvor.x, ordinary.delvor.mesh,
-                       (; orientation_xy=copy(valid_points)))
-    @test !RangeBuilder._range_cacheable_delvor(perturbed)
-    jittered = RangeBuilder._shull_jittered_points(valid_points)
-    @test size(jittered) == size(valid_points)
-    for col in axes(valid_points, 2)
-        amount = RangeBuilder._shull_r_jitter_amount(view(valid_points, :, col))
-        @test all(abs.(jittered[:, col] .- valid_points[:, col]) .<= amount + eps(Float64))
-    end
     @test_throws MethodError delvor(valid_points; rng=MersenneTwister(1))
     @test_throws MethodError getDynamicAlphaHull(valid_points; rng=MersenneTwister(1))
     valid_poly = ah2polygon(ahull(valid_points; alpha=0.7))
@@ -78,14 +67,14 @@
     @test !RangeBuilder._range_polygon_is_valid(nothing)
     @test !RangeBuilder._range_projected_polygon_is_valid(nothing)
 
-    # S2 validates geographic rings along great-circle arcs.  This ring is
-    # planar-valid but self-crosses on the sphere, so it must not terminate a
-    # dynamic alpha search before the R/S2-valid candidate is reached.
-    spherical_crossing = ah2polygon(ahull(
+    # This configuration produced a spherical self-crossing under the old
+    # backend. Qhull selects a different valid diagonal, so the resulting
+    # polygon is valid on the sphere.
+    qhull_spherical_case = ah2polygon(ahull(
         delvor([33.67 41.4905; 46.7739 39.6442; 46.3703 39.6719]);
         alpha=97,
     ))
-    @test !RangeBuilder._range_polygon_is_valid(spherical_crossing)
+    @test RangeBuilder._range_polygon_is_valid(qhull_spherical_case)
 
     holey_poly = GeoInterface.Wrappers.Polygon(
         [[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0)],
@@ -141,8 +130,7 @@
     @test startswith(cocircular_range.alpha, "alpha")
     @test RangeBuilder._range_polygon_is_valid(cocircular_range.hull)
 
-    # Keep the perturbation above SHull's Float32 topology precision while
-    # retaining a genuinely near-collinear configuration.
+    # Retain a genuinely near-collinear configuration for the Qhull backend.
     near_collinear = [0.0 0.0; 1.0 1e-5; 2.0 -1e-5; 3.0 2e-5; 1.5 0.4]
     near_hull = ahull(near_collinear; alpha=0.45)
     @test size(near_hull.arcs, 2) == 8
@@ -151,42 +139,17 @@
     @test getDynamicAlphaHull([0.0 0.0; 1.0 1.0; 2.0 2.0]; clipToCoast=:no).alpha == "alphaMCH"
     @test_throws ArgumentError getDynamicAlphaHull([0.0 0.0; 0.0 1.0]; clipToCoast=:no)
 end
-@testset "SHull NaN circumcentre propagation" begin
+@testset "Non-finite circumcentre propagation" begin
     points = [0.0 0.0; 1.0 0.0; 0.0 1.0; 1.0 1.0; 0.4 0.5]
     reference = delvor(points)
     nonfinite_mesh = copy(reference.mesh)
     nonfinite_mesh[1, 7] = NaN
     nonfinite = DelVor(reference.x, nonfinite_mesh, reference.triangulation)
 
-    # R's complement() aborts after NA reaches `sum(vert)`.  This must be a
+    # R's complement() aborts after NA reaches `sum(vert)`. This must be a
     # candidate failure, rather than a silently altered Julia alpha hull.
     @test_throws ArgumentError complement(nonfinite; alpha=0.5)
     @test RangeBuilder._range_try_ahull(nonfinite, 0.5) === nothing
-
-    # `tri.mesh()` restores original coordinates after a jitter retry, but C++
-    # has already exported the triad using the Float64 jitter input. A
-    # Float32 SHull state alone cannot retain that orientation.
-    collinear = [0.0 0.0; 1.0 0.0; 2.0 0.0]
-    triad = RangeBuilder._SHullTriad(1, 2, 3)
-    jittered_points = [
-        RangeBuilder._SHullPoint(1, 0f0, 0f0),
-        RangeBuilder._SHullPoint(2, 1f0, 0f0),
-        RangeBuilder._SHullPoint(3, 2f0, 1f-3),
-    ]
-    jittered_xy = [0.0 0.0; 1.0 0.0; 2.0 1e-3]
-    jittered_state = (; points=jittered_points, triads=[triad], hull=copy(jittered_points),
-                      orientation_xy=jittered_xy)
-    @test RangeBuilder._shull_trlist(collinear, jittered_state)[1, 1:3] == [1, 2, 3]
-
-    flipped_xy = [0.0 0.0; 1.0 0.0; 2.0 -1e-3]
-    flipped_state = (; points=jittered_points, triads=[triad], hull=copy(jittered_points),
-                     orientation_xy=flipped_xy)
-    @test RangeBuilder._shull_trlist(collinear, flipped_state)[1, 1:3] == [1, 3, 2]
-
-    # R's unique(sort(round(...))) merges signed zero. Julia's unique! uses
-    # isequal, so this must be normalised before deriving jitter amplitude.
-    signed_zero_values = [-120.0, -0.04, 0.04, 0.1, 124.5]
-    @test RangeBuilder._shull_r_jitter_amount(signed_zero_values) == 2e-5
 end
 
 @testset "Spherical MCH convex hull" begin

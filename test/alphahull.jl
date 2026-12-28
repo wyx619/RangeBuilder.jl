@@ -6,7 +6,7 @@
     @test size(dv.mesh, 1) >= 5
     @test all(isfinite, dv.mesh[:, 3:10])
     @test dv.triangulation isa NamedTuple
-    @test_throws ArgumentError delvor(pts; randomise=true)
+    @test_throws MethodError delvor(pts; randomise=true)
 
     sh = ashape(dv; alpha=0.5)
     @test sh.delvor === dv
@@ -15,10 +15,6 @@
     @test sh.length >= 0
 
     @test ashape(dv; alpha=0.5).length >= 0
-    @test RangeBuilder._shull_boundary_chain(
-        [1 2 3 0 0 0],
-    ) == [2, 3, 1]
-
     cp = complement(dv; alpha=0.5)
     @test size(cp, 2) == 19
     @test all(isfinite, cp[:, 1:2])

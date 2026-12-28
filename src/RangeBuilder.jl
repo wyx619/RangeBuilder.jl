@@ -1,6 +1,7 @@
 module RangeBuilder
 
 import Meshes
+import MiniQhull
 import CSV
 import DataFrames
 import GeoInterface

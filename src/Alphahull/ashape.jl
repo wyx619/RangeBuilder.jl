@@ -8,10 +8,9 @@ struct AShape
 end
 
 # R's `grDevices::chull` orders convex-hull vertices by the angle about the
-# hull centroid. SHull supplies the hull; this only reproduces R's public
-# ordering because `dw` exposes the alpha extremes.
-function _r_hull_indices(x, shull::NamedTuple)
-    hull = [point.id for point in shull.hull]
+# hull centroid. Keep that public ordering because `dw` exposes alpha extremes.
+function _r_hull_indices(x, triangulation)
+    hull = Int.(triangulation.hull)
     center_x = sum(@view x[hull, 1]) / length(hull)
     center_y = sum(@view x[hull, 2]) / length(hull)
     sort!(hull; by=i -> atan(x[i, 2] - center_y, center_x - x[i, 1]))

@@ -6,7 +6,7 @@ Indices are one-based, as in the rest of this Julia package.
 """
 function dw(x, y=nothing; eps)
     eps > 0 || throw(ArgumentError("eps must be positive"))
-    sample = _points(x, y)
+    sample = _qhull_input_points(x, y)
     extremes = ashape(sample; alpha=eps).alpha_extremes
     n = size(sample, 1)
     m = length(extremes)
@@ -113,7 +113,7 @@ function arc(c, r::Real, v, theta::Real; n::Integer=100)
 end
 
 function _track_points(x, y, nps, sc)
-    sample = _points(x, y)
+    sample = _qhull_input_points(x, y)
     n = size(sample, 1)
     nps >= 0 || throw(ArgumentError("nps must be nonnegative"))
     lengths = [hypot(sample[i+1,1]-sample[i,1], sample[i+1,2]-sample[i,2]) for i in 1:n-1]

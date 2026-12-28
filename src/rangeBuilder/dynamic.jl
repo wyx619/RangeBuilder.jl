@@ -144,33 +144,23 @@ function _range_geodesic_closest_point_pair(points::AbstractMatrix)
 end
 
 function _range_drop_duplicate_points_with_coordinates(points::AbstractMatrix)
-    # Mirrors R rangeBuilder::getDynamicAlphaHull: while the SHull step
-    # fails with a "duplicate data points" error, drop the closest point pair
-    # and retry. Other failures (e.g. collinear input) are not retried here;
-    # the caller falls back through its alpha loop exactly as R does. Return
-    # the retained coordinates as well: R uses this reduced set for every
-    # later coverage check and for the convex-hull fallback.
+    # R rangeBuilder retries after duplicate-point failures by dropping the
+    # geographically closest point. Qhull operates directly on Float64 input.
     current = points
     while size(current, 1) >= 3
-        if !isnothing(_shull_float32_duplicate_pair(current))
-            # R's rangeBuilder catches interp's "duplicate points" error,
-            # then removes the first member of the geographically closest pair.
-            # Detecting the Float32 collapse before SHull mutates its state
-            # makes that retry deterministic and keeps the core pure.
-            i, _ = _range_geodesic_closest_point_pair(current)
-            current = current[[k for k in axes(current, 1) if k != i], :]
-            continue
-        end
         result = try
             delvor(current)
-        catch e
-            e isa ArgumentError && occursin("duplicate data points", sprint(showerror, e)) ?
-                nothing : return nothing
+        catch error
+            if error isa ArgumentError &&
+               occursin("duplicate points", sprint(showerror, error))
+                nothing
+            else
+                return nothing
+            end
         end
         result !== nothing && return (points=current, delvor=result)
-        i, j = _closest_point_pair(current)
-        keep = [k for k in axes(current, 1) if k != i]
-        current = current[keep, :]
+        index, _ = _range_geodesic_closest_point_pair(current)
+        current = current[[k for k in axes(current, 1) if k != index], :]
     end
     return nothing
 end
@@ -178,16 +168,6 @@ end
 function _range_drop_duplicate_points(points::AbstractMatrix)
     prepared = _range_drop_duplicate_points_with_coordinates(points)
     return isnothing(prepared) ? nothing : prepared.delvor
-end
-
-function _range_drop_shull_float32_duplicates(points::AbstractMatrix)
-    current = points
-    while size(current, 1) >= 3
-        isnothing(_shull_float32_duplicate_pair(current)) && return current
-        drop_index, _ = _range_geodesic_closest_point_pair(current)
-        current = current[[index for index in axes(current, 1) if index != drop_index], :]
-    end
-    return current
 end
 
 function _range_try_ahull(points::AbstractMatrix, alpha::Real)
@@ -198,8 +178,7 @@ function _range_try_ahull(points::AbstractMatrix, alpha::Real)
     end
 end
 
-_range_cacheable_delvor(delvor_data::DelVor) =
-    !hasproperty(delvor_data.triangulation, :orientation_xy)
+_range_cacheable_delvor(::DelVor) = true
 
 function _range_try_ahull_with_duplicate_status(points::AbstractMatrix,
                                                 alpha::Real)
@@ -217,7 +196,7 @@ function _range_try_ahull_with_duplicate_status(points::AbstractMatrix,
         )
     catch error
         duplicate = error isa ArgumentError &&
-                    occursin("duplicate data points", sprint(showerror, error))
+                    occursin("duplicate points", sprint(showerror, error))
         return (; hull=nothing, duplicate, delvor=nothing, cacheable=false)
     end
 end
@@ -595,6 +574,7 @@ end
 
 function _s2_polygonal_result(geometries)
     components = _s2_nonempty_polygon_components(geometries)
+    isempty(components) && return nothing
     return length(components) == 1 ? only(components) :
            GeoInterface.Wrappers.GeometryCollection(components; crs=4326)
 end
@@ -737,14 +717,13 @@ for the dynamic `partCount` constraint.
 
 The search mirrors `rangeBuilder::getDynamicAlphaHull` line by line: rows
 whose first three points share an exact x or y are reshuffled, exact
-duplicate points are dropped while SHull reports them, and alpha
-advances until a topologically valid hull is produced. That hull is measured
-for coverage before buffering; later candidates are buffered only when they
-are valid, so coverage stays stale for invalid candidates exactly as in R.
+duplicate points are dropped while Qhull reports them, and alpha advances
+until a topologically valid hull is produced. That hull is measured for
+coverage before buffering; later candidates are buffered only when they are
+valid, so coverage stays stale for invalid candidates exactly as in R.
 
-A successful unperturbed triangulation is reused across alpha candidates.
-Degenerate inputs may require random point shuffling or perturbation using
-Julia's default random generator; their results may vary between calls.
+A successful Qhull triangulation is reused across alpha candidates. Degenerate
+inputs may require random row shuffling; coordinates are never perturbed.
 
 `native` optionally supplies a caller-owned, task-local PROJ/GEOS context.
 `world_s2` optionally supplies the corresponding task-local S2 land object
@@ -772,22 +751,20 @@ function getDynamicAlphaHull(x; fraction::Real=0.95, partCount::Integer=3,
     cap = Float64(alphaCap) + eps(Float64(alphaCap))
 
     # R reshuffles the rows while the first three share an exact x or y, then
-    # drops duplicate points until SHull succeeds.
+    # drops duplicate points until Qhull succeeds.
     points = _range_shuffle_collinear(points)
     initial_attempt = nothing
-    # R attempts alpha, removes one closest point only after an `interp`
-    # duplicate-points failure, and then calls alpha once more after that
-    # recovery loop, then makes a fresh initial attempt.
+    # R attempts alpha, removes one closest point only after a duplicate-point
+    # failure, and then makes a fresh initial attempt.
     while size(points, 1) >= 3
         initial_attempt = _range_try_ahull_with_duplicate_status(points, alpha)
         initial_attempt.duplicate || break
         drop_index, _ = _range_geodesic_closest_point_pair(points)
         points = points[[index for index in axes(points, 1) if index != drop_index], :]
     end
-    size(points, 1) >= 3 || throw(ArgumentError("at least three points remain after SHull duplicate removal"))
-    # A successful, non-jittered SHull triangulation is independent of alpha.
-    # Reuse it within this one dynamic search; jittered and failed topology
-    # attempts retain per-candidate construction.
+    size(points, 1) >= 3 || throw(ArgumentError("at least three points remain after duplicate removal"))
+    # Qhull triangulation is independent of alpha and can be reused throughout
+    # this dynamic search.
     cached_delvor = initial_attempt.cacheable ? initial_attempt.delvor : nothing
     candidate_hull(alpha) = isnothing(cached_delvor) ?
         _range_try_ahull(points, alpha) : _range_try_ahull(cached_delvor, alpha)

@@ -4,10 +4,8 @@ function complement(x, y=nothing; alpha)
     dv = x isa DelVor && y === nothing ? x : delvor(x, y)
     m = dv.mesh
     # `alphahull::complement()` derives `vert <- mesh[, "mx1"] ==
-    # mesh[, "mx2"]` before constructing any balls.  An NA circumcentre
-    # makes `sum(vert)` NA and R aborts the whole candidate.  SHull exposes
-    # that same C++ state as `NaN`; do not let Julia's boolean comparisons
-    # silently turn it into a usable alpha hull.
+    # mesh[, "mx2"]` before constructing any balls. A non-finite circumcentre
+    # must abort the candidate instead of silently becoming usable geometry.
     any(isnan, @view m[:, 7:10]) && throw(ArgumentError(
         "alpha-hull complement is undefined for a NaN circumcentre",
     ))

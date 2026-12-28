@@ -156,12 +156,6 @@ function _has_2d_support(points::AbstractMatrix)
     return false
 end
 
-@inline function _shull_precision_degenerate(error)
-    error isa ArgumentError || return false
-    return occursin("at least three points remain after SHull duplicate removal",
-                    sprint(showerror, error))
-end
-
 function _species_pairs(species_points)
     if species_points isa NamedTuple
         return [(Symbol(name), value) for (name, value) in pairs(species_points)]
@@ -180,7 +174,6 @@ function _map_ranges(tasks, context::RangeContext; workers::Integer)
     @sync for _ in 1:min(Int(workers), length(tasks))
         Threads.@spawn begin
             spatial = _spatial_worker(context)
-            direct = nothing
             while true
                 index = atomic_add!(next_index, 1)
                 index > length(tasks) && break
@@ -188,25 +181,9 @@ function _map_ranges(tasks, context::RangeContext; workers::Integer)
                 hull_value = try
                     _calculate_hull(task.points, context, spatial)
                 catch error
-                    _shull_precision_degenerate(error) ? :shull_precision_degenerate :
-                                                        sprint(showerror, error)
+                    sprint(showerror, error)
                 end
-                if hull_value === :shull_precision_degenerate
-                    # SHull uses Float32 topology, so distinct Float64 input
-                    # coordinates can collapse to fewer than three vertices.
-                    # Do not manufacture an alpha hull in this case: retain
-                    # the original points and use the established direct
-                    # point-grid plus buffer-area semantics instead.
-                    isnothing(direct) && (direct = _direct_worker(context))
-                    results[index] = _direct_result(
-                        task, context, direct;
-                        method=Symbol(
-                            "direct_point_grid_plus_$(context.buffer_m / 1000)km_" *
-                            "buffer_area_shull_precision_fallback"),
-                    )
-                else
-                    results[index] = _alpha_result(task, hull_value, context, spatial)
-                end
+                results[index] = _alpha_result(task, hull_value, context, spatial)
             end
         end
     end

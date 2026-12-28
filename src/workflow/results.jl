@@ -86,7 +86,7 @@ function _build_species_ranges(tasks::Vector{SpeciesTask}, context::RangeContext
                                 workers::Integer)
     started = time_ns()
     direct = [task for task in tasks if size(task.points, 1) < context.alpha_min_points]
-    # Keep all sufficiently large point sets on the R-compatible SHull path.
+    # Keep all sufficiently large point sets on the Qhull alpha-hull path.
     # Collinear triples can still recover through the same alpha/MCH fallback
     # as the reference workflow, so a pre-emptive geometric exclusion would
     # change accepted results.
