@@ -84,6 +84,15 @@ Accepted ranges are buffered in Equal Earth and then converted to WGS84 for the 
 
 The S2 overlay is deliberately limited to final coast clipping. The high-frequency alpha validity and occurrence-coverage checks use the lighter GeometryOps spherical predicates, while the dedicated spherical convex-hull implementation is used for the MCH fallback.
 
+## Antimeridian handling
+
+Dynamic alpha search unwraps longitudes across the largest circular gap before
+Delaunay/alpha construction. Generated polygons are split at `±180°` before
+Equal Earth or CEA projection, buffering, and coast clipping. This prevents a
+local Beringia or Wrangel Island range from becoming a world-circling band.
+Coverage is counted by unique occurrence points, and polygon parts separated
+only by the antimeridian are treated as one logical part for `partCount`.
+
 ## Bundled spatial data
 
 The package bundles Natural Earth 1:50m land data for offline coast clipping and land filtering. The one-degree grid used by the optional range-building workflow is also bundled as an internal Julia Serialization (`.jls`) resource.

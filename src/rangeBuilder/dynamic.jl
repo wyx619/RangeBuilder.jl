@@ -245,8 +245,15 @@ function _range_project_components(poly, native=nothing)
     isempty(components) && return nothing
     transforms = isnothing(native) ? _range_native_context() : native
     return try
-        [GeometryOps.reproject(component, transforms.forward; target_crs="+proj=eqearth")
-         for component in components]
+        projected = Any[]
+        for component in components
+            split = _split_antimeridian_polygon(component)
+            for polygon in _polygon_components(split)
+                push!(projected, GeometryOps.reproject(
+                    polygon, transforms.forward; target_crs="+proj=eqearth"))
+            end
+        end
+        projected
     catch
         nothing
     end
@@ -291,7 +298,23 @@ function _polygon_count(poly)
     trait = GeoInterface.geomtrait(poly)
     trait isa GeoInterface.MultiPolygonTrait && return GeoInterface.ngeom(trait, poly)
     trait isa GeoInterface.PolygonTrait && return 1
-    trait isa GeoInterface.GeometryCollectionTrait && return GeoInterface.ngeom(trait, poly)
+    if trait isa GeoInterface.GeometryCollectionTrait
+        components = [GeoInterface.getgeom(trait, poly, index)
+                      for index in 1:GeoInterface.ngeom(trait, poly)]
+        east, west, count = Int[], Int[], 0
+        for (index, component) in enumerate(components)
+            extent = GeoInterface.extent(component).X
+            if extent[2] >= 180 - 1e-6
+                push!(east, index)
+            elseif extent[1] <= -180 + 1e-6
+                push!(west, index)
+            else
+                count += 1
+            end
+        end
+        pairs = min(length(east), length(west))
+        return count + pairs + (length(east) - pairs) + (length(west) - pairs)
+    end
     return 0
 end
 
@@ -430,13 +453,26 @@ function _convex_hull_polygon(points::AbstractMatrix; crs=4326)
     return GeoInterface.Wrappers.Polygon([ring]; crs)
 end
 
+function _unwrap_longitude_matrix(points::AbstractMatrix)
+    longitudes = sort!(unique(points[:, 1]))
+    length(longitudes) < 2 && return copy(points)
+    gaps = diff(vcat(longitudes, first(longitudes) + 360))
+    cut = longitudes[findmax(gaps)[2]]
+    unwrapped = copy(points)
+    unwrapped[:, 1] .+= 360 .* (unwrapped[:, 1] .<= cut)
+    return unwrapped
+end
+
 function _mch_convex_hull_polygon(points::AbstractMatrix; crs=4326)
-    return try
+    result = try
         _spherical_convex_hull_polygon(points; crs)
     catch error
         error isa ArgumentError || rethrow()
-        _convex_hull_polygon(points; crs)
+        unwrapped = _unwrap_longitude_matrix(points)
+        polygon = _convex_hull_polygon(unwrapped; crs)
+        isnothing(polygon) ? nothing : _split_antimeridian_polygon(polygon; crs)
     end
+    return result
 end
 
 function _polygon_components(poly)
@@ -485,9 +521,13 @@ function _buffer_range_with_projection(poly, distance::Real; force::Bool=false,
     end
     projected_result = length(buffered_projected) == 1 ? only(buffered_projected) :
                        GeoInterface.Wrappers.GeometryCollection(buffered_projected; crs="+proj=eqearth")
-    buffered_geographic = map(buffered_projected) do component
-        GeometryOps.reproject(component, inverse; target_crs="EPSG:4326")
+    buffered_geographic = Any[]
+    for component in buffered_projected
+        geographic = GeometryOps.reproject(component, inverse; target_crs="EPSG:4326")
+        append!(buffered_geographic, _polygon_components(
+            _split_antimeridian_geometry(geographic)))
     end
+    isempty(buffered_geographic) && return (geographic=nothing, projected=projected_result)
     geographic_result = length(buffered_geographic) == 1 ? only(buffered_geographic) :
                         GeoInterface.Wrappers.GeometryCollection(buffered_geographic; crs=4326)
     return (geographic=geographic_result, projected=projected_result)
@@ -699,11 +739,12 @@ function _clip_range(poly, clipToCoast, scale::Integer; projected=nothing, nativ
     # `sf::st_intersection`/`st_difference` use Google's S2 backend for
     # geographic coordinates. Run the equivalent overlay after buffering,
     # before the final Equal Earth grid-membership step.
-    return _s2_clip_components(poly, world, mode; native, world_s2)
+    clipped = _s2_clip_components(poly, world, mode; native, world_s2)
+    return _split_antimeridian_geometry(clipped)
 end
 
 function _range_constraints(points::AbstractMatrix, poly, fraction::Real, partCount::Integer, native)
-    coverage = sum(_range_point_intersection_counts(points, poly, native)) / size(points, 1)
+    coverage = count(>(0), _range_point_intersection_counts(points, poly, native)) / size(points, 1)
     return _polygon_count(poly) <= partCount && coverage >= fraction
 end
 
@@ -753,23 +794,25 @@ function getDynamicAlphaHull(x; fraction::Real=0.95, partCount::Integer=3,
     # R reshuffles the rows while the first three share an exact x or y, then
     # drops duplicate points until Qhull succeeds.
     points = _range_shuffle_collinear(points)
+    alpha_points = _unwrap_longitude_matrix(points)
     initial_attempt = nothing
     # R attempts alpha, removes one closest point only after a duplicate-point
     # failure, and then makes a fresh initial attempt.
     while size(points, 1) >= 3
-        initial_attempt = _range_try_ahull_with_duplicate_status(points, alpha)
+        initial_attempt = _range_try_ahull_with_duplicate_status(alpha_points, alpha)
         initial_attempt.duplicate || break
         drop_index, _ = _range_geodesic_closest_point_pair(points)
         points = points[[index for index in axes(points, 1) if index != drop_index], :]
+        alpha_points = _unwrap_longitude_matrix(points)
     end
     size(points, 1) >= 3 || throw(ArgumentError("at least three points remain after duplicate removal"))
     # Qhull triangulation is independent of alpha and can be reused throughout
     # this dynamic search.
     cached_delvor = initial_attempt.cacheable ? initial_attempt.delvor : nothing
     candidate_hull(alpha) = isnothing(cached_delvor) ?
-        _range_try_ahull(points, alpha) : _range_try_ahull(cached_delvor, alpha)
+        _range_try_ahull(alpha_points, alpha) : _range_try_ahull(cached_delvor, alpha)
     initial_alpha_hull = isnothing(cached_delvor) ?
-        _range_try_ahull(points, alpha) : initial_attempt.hull
+        _range_try_ahull(alpha_points, alpha) : initial_attempt.hull
     while alpha <= cap && isnothing(initial_alpha_hull)
         alpha += alphaIncrement
         initial_alpha_hull = candidate_hull(alpha)
@@ -782,7 +825,8 @@ function getDynamicAlphaHull(x; fraction::Real=0.95, partCount::Integer=3,
     native = isnothing(native) ? _range_native_context() : native
 
     polygon_from_hull(alpha_hull) = isnothing(alpha_hull) ? nothing : try
-        ah2polygon(alpha_hull; crs=4326)
+        polygon = ah2polygon(alpha_hull; crs=4326)
+        _split_antimeridian_polygon(polygon)
     catch
         nothing
     end
@@ -819,13 +863,14 @@ function getDynamicAlphaHull(x; fraction::Real=0.95, partCount::Integer=3,
         # R L97: initial coverage is measured on the un-buffered hull.
         pointWithin = _range_point_intersection_counts(points, hull, native)
         hull_valid = _range_polygon_is_valid(hull, native)
+        covered_points = count(>(0), pointWithin)
 
         # R L101: main loop while the feature count, coverage fraction, or
         # validity check fails. `hull_valid` records validity in the CRS where
         # the current hull was produced: geographic before the first buffer,
         # Equal Earth after a successful candidate buffer.
         while _polygon_count(hull) > partCount ||
-              sum(pointWithin) / size(points, 1) < fraction ||
+              covered_points / size(points, 1) < fraction ||
               !hull_valid
             alpha += alphaIncrement
             verbose && println("\talpha: ", alpha)
@@ -854,6 +899,7 @@ function getDynamicAlphaHull(x; fraction::Real=0.95, partCount::Integer=3,
                     buffered = true
                     pointWithin = _range_point_intersection_counts(
                         points, hull, native; use_spherical=!iszero(buff))
+                    covered_points = count(>(0), pointWithin)
                     # R's S2 validity accepts some inverse-projected buffer
                     # rings that are self-crossing under planar GEOS and the
                     # stricter GeometryOps spherical validator. The candidate

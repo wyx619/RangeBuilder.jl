@@ -160,6 +160,81 @@ end
     ring = GeoInterface.getpoint(GeoInterface.getexterior(polygon))
     @test length(ring) == 4
     @test ring[1] == ring[end]
+
+    dateline_points = [
+        105.0 51.96; 106.78 53.58; 148.15 62.8; 152.4 62.93;
+        173.25 63.25; 171.04 64.17; 141.46 64.3; 143.33 64.43;
+        -172.72 65.19; 172.43 66.12; 166.25 68.03;
+    ]
+    dateline_polygon = RangeBuilder._spherical_convex_hull_polygon(dateline_points)
+    dateline_components = RangeBuilder._polygon_components(dateline_polygon)
+    @test sum(component -> RangeBuilder.GeometryOps.area(
+        RangeBuilder.GeometryOps.Geodesic(), component), dateline_components) < 2e12
+    @test length(dateline_components) == 2
+    @test all(component -> RangeBuilder.LibGEOS.isValid(
+        RangeBuilder.Workflow.as_geos(component)), dateline_components)
+
+    bering_points = [177.69 64.74; -175.73 65.06; -117.75 70.74]
+    bering_polygon = RangeBuilder._spherical_convex_hull_polygon(bering_points)
+    bering_components = RangeBuilder._polygon_components(bering_polygon)
+    @test length(bering_components) == 2
+    @test sum(component -> RangeBuilder.GeometryOps.area(
+        RangeBuilder.GeometryOps.Geodesic(), component), bering_components) < 2.5e11
+
+    wide_points = [-88.4 17.57; 121.82 17.73; 126.39 -8.88; 111.26 -7.5]
+    wide_polygon = RangeBuilder._mch_convex_hull_polygon(wide_points)
+    wide_components = RangeBuilder._polygon_components(wide_polygon)
+    @test all(component -> RangeBuilder.LibGEOS.isValid(
+        RangeBuilder.Workflow.as_geos(component)), wide_components)
+    @test sum(component -> RangeBuilder.GeometryOps.area(
+        RangeBuilder.GeometryOps.Geodesic(), component), wide_components) < 8e13
+end
+
+@testset "Dateline polygons are split before projected-CRS conversion" begin
+    polygon = GeoInterface.Wrappers.Polygon([[
+        (170.0, -10.0), (-170.0, -10.0), (-170.0, 10.0),
+        (170.0, 10.0), (170.0, -10.0),
+    ]]; crs=4326)
+    forward = RangeBuilder.Proj.Transformation(
+        "EPSG:4326", RangeBuilder.Workflow.EQUAL_AREA_CRS; always_xy=true)
+    geos = RangeBuilder.LibGEOS.GEOSContext()
+    try
+        projected = RangeBuilder.Workflow._project_geographic_to_cea(
+            polygon, forward, geos)
+        components = RangeBuilder._polygon_components(projected)
+        @test length(components) == 2
+        @test all(component -> begin
+            geometry = RangeBuilder.Workflow.as_geos(component, geos)
+            RangeBuilder.LibGEOS.getXMax(geometry, geos) -
+                RangeBuilder.LibGEOS.getXMin(geometry, geos) < 3_000_000
+        end, components)
+    finally
+        finalize(forward)
+        finalize(geos)
+    end
+
+    source_projected = RangeBuilder._range_project_components(polygon)
+    @test length(source_projected) == 2
+    @test all(component -> begin
+        extent = GeoInterface.extent(component)
+        extent.X[2] - extent.X[1] < 3_000_000
+    end, source_projected)
+end
+
+@testset "Alphahull uses unwrapped longitudes across the dateline" begin
+    points = [
+        173.21 65.48; 167.93 67.23; 168.25 67.37; 166.0 68.5;
+        97.03 68.73; 97.01 68.77; 94.27 69.02; 105.21 70.62;
+        127.52 71.05; -179.78 71.13; 89.21 71.45; 101.12 72.67;
+        101.12 72.81; 98.48 73.46
+    ]
+    hull = RangeBuilder.getDynamicAlphaHull(
+        points; fraction=0.95, partCount=3, buff=10000, initialAlpha=2,
+        coordHeaders=(1, 2), clipToCoast=:no, alphaIncrement=1, alphaCap=400,
+    )
+    @test hull.alpha != "alphaMCH"
+    covered = RangeBuilder._range_point_intersection_counts(points, hull.hull)
+    @test count(>(0), covered) == size(points, 1)
 end
 
 @testset "Bundled one-degree map resource" begin

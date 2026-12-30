@@ -79,6 +79,14 @@ range = getDynamicAlphaHull(
 
 接受的分布范围先在 Equal Earth 中缓冲，再转换到 WGS84 执行最终地理海岸 overlay。`S2Geography.jl` 使用 Google S2 球面几何执行陆地或海洋裁剪，可处理大圆弧边界、反经线和多组件结果。S2 只用于最终海岸裁剪。高频的 alpha 有效性与出现点覆盖率检查使用更轻量的 GeometryOps 球面谓词；MCH 回退使用专用的球面凸包实现。
 
+## 日期变更线处理
+
+动态 alpha 搜索会在 Delaunay/alpha 构建前，按最大的环形经度空档展开经度。
+生成的多边形在 Equal Earth 或 CEA 投影、缓冲和海岸裁剪之前，先拆分到
+`±180°` 两侧，避免白令海峡或弗兰格尔岛的局部范围变成环绕全球的窄带。
+覆盖率按唯一出现点计算；仅因日期变更线而分开的 Polygon 在 `partCount`
+中按一个逻辑部分计数。
+
 ## 内置空间数据
 
 包内置 Natural Earth 1:50m 陆地数据，用于离线海岸裁剪和陆地点过滤。可选的范围构建工作流所需的一度网格也以 Julia Serialization（`.jls`）内部资源随包提供。

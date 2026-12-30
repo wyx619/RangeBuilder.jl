@@ -14,10 +14,23 @@ function _calculate_hull(points::AbstractMatrix, context::RangeContext, spatial:
     )
 end
 
+function _project_geographic_to_cea(geometry, forward, geos)
+    split = _RB._split_antimeridian_geometry(geometry)
+    components = _RB._polygon_components(split)
+    isempty(components) && return nothing
+    projected = Any[]
+    for component in components
+        push!(projected, as_geos(GO.reproject(
+            component, forward; target_crs=EQUAL_AREA_CRS), geos))
+    end
+    return length(projected) == 1 ? only(projected) :
+           GI.Wrappers.GeometryCollection(projected; crs=EQUAL_AREA_CRS)
+end
+
 function _cea_projection(hull, spatial::SpatialWorker)
     try
-        return as_geos(GO.reproject(
-            hull, spatial.transforms.forward; target_crs=EQUAL_AREA_CRS), spatial.geos)
+        return _project_geographic_to_cea(
+            hull, spatial.transforms.forward, spatial.geos)
     catch
         return nothing
     end
@@ -152,8 +165,8 @@ function _candidate_terrestrial_projection(hull, projected, spatial::SpatialWork
             return nothing
         end
         try
-            valid_geometry(GO.reproject(
-                clipped, spatial.transforms.forward; target_crs=EQUAL_AREA_CRS);
+            valid_geometry(_project_geographic_to_cea(
+                clipped, spatial.transforms.forward, spatial.geos);
                 context=spatial.geos)
         catch
             _s2_stat!(spatial.s2_stats, :fallback_local_clip_failure)
@@ -166,16 +179,33 @@ end
 
 function clip_hull_to_context(hull, context::RangeContext; spatial=nothing)
     if isnothing(spatial)
-        context.clip_to_coast === :no && return valid_geometry(GO.reproject(
-            hull; source_crs="EPSG:4326", target_crs=EQUAL_AREA_CRS))
+        context.clip_to_coast === :no && begin
+            forward = Proj.Transformation("EPSG:4326", EQUAL_AREA_CRS; always_xy=true)
+            geos = LG.GEOSContext()
+            try
+                return valid_geometry(_project_geographic_to_cea(
+                    hull, forward, geos); context=geos)
+            finally
+                finalize(forward)
+                finalize(geos)
+            end
+        end
         land_wgs84 = valid_geometry(GO.reproject(
             context.land_cea; source_crs=EQUAL_AREA_CRS, target_crs="EPSG:4326"))
         clipped = _RB._s2_clip_components(hull, land_wgs84, context.clip_to_coast)
-        return valid_geometry(GO.reproject(
-            clipped; source_crs="EPSG:4326", target_crs=EQUAL_AREA_CRS))
+        forward = Proj.Transformation("EPSG:4326", EQUAL_AREA_CRS; always_xy=true)
+        geos = LG.GEOSContext()
+        try
+            return valid_geometry(_project_geographic_to_cea(
+                clipped, forward, geos); context=geos)
+        finally
+            finalize(forward)
+            finalize(geos)
+        end
     end
     context.clip_to_coast === :no && return valid_geometry(
-        GO.reproject(hull, spatial.transforms.forward; target_crs=EQUAL_AREA_CRS);
+        _project_geographic_to_cea(
+            hull, spatial.transforms.forward, spatial.geos);
         context=spatial.geos)
     if context.clip_to_coast === :terrestrial
         projected = _cea_projection(hull, spatial)
@@ -197,8 +227,8 @@ function clip_hull_to_context(hull, context::RangeContext; spatial=nothing)
         clipped = _RB._s2_clip_components(
             hull, spatial.land_wgs84, context.clip_to_coast;
             native=spatial.transforms, world_s2=spatial.land_s2)
-        return valid_geometry(GO.reproject(
-            clipped, spatial.transforms.forward; target_crs=EQUAL_AREA_CRS);
+        return valid_geometry(_project_geographic_to_cea(
+            clipped, spatial.transforms.forward, spatial.geos);
             context=spatial.geos)
     finally
         _s2_time!(spatial.s2_stats, :global_total, time_ns() - started)
